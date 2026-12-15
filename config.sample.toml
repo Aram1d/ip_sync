@@ -1,5 +1,11 @@
 [general]
 poll_interval = 60
+# Optional. Console-local key from UniFi Network → Integrations.
+# When set, the WAN address comes only from the console.
+# SHA-256 of the console certificate. The API key is sent only when
+# the certificate presented by 192.168.1.1 matches this value.
+unifi_api_key = ""
+unifi_cert_sha256 = ""
 
 [[dns]]
 domain = "test.example.com"
@@ -11,13 +17,11 @@ hosted_zone_id = "your_zone_id"
 record_name = "your_a_record_name"
 record_ttl = 60
 
-# Add more DNS configurations as needed
-# [[dns]]
-# domain = "another.example.com"
-# 
-# [dns.aws]
-# access_key = "your_access_key"
-# secret_key = "your_secret_key"
-# hosted_zone_id = "your_zone_id"
-# record_name = "your_a_record_name"
-# record_ttl = 60
+[[dns]]
+domain = "home.example.com"
+
+[dns.cloudflare]
+api_token = "your_api_token"
+zone_id = "your_zone_id"
+record_name = "home.example.com"
+record_ttl = 60

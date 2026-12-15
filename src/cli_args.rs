@@ -7,7 +7,7 @@ fn load_args() -> ArgMatches {
     Command::new("IpSync")
         .version("0.1.0")
         .author("Wilfried SUGNIAUX <wsu287@gmail.com>")
-        .about("Simple daemon to sync your IP with an AWS Route53 record")
+        .about("Simple daemon to sync your IP with an AWS Route 53 or Cloudflare A record")
         .arg(
             Arg::new("config")
                 .short('c')
