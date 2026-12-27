@@ -1,3 +1,2 @@
 [alias]
 "build:release" = "build --release"
-"install:system" = "install --path . --root /usr/local --force --locked"

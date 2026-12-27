@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Install `ipsync` to `/usr/local/sbin/ipsync` with `install-system.sh`.
+  `cargo install` cannot target `sbin`.
+
 ## [0.3.1] - 2026-12-27
 
 ### Added
 
 - Print the crate version on the startup welcome line.
 - Add Cargo aliases `build:release` and `install:system`.
-  `sudo cargo install:system` installs `ipsync` to `/usr/local/bin`.
 - When no UniFi API key is set and UPnP cannot report a public IPv4, read
   the address from `https://api.ipify.org`. Private and CGNAT addresses are
   rejected so they are not written to DNS.

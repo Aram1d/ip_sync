@@ -22,14 +22,15 @@ IPSync is a tool for synchronizing your public IP address with a DNS A record on
 
 ```bash
 cargo build:release
-sudo cargo install:system
+sudo ./install-system.sh
 ```
 
-`install:system` builds a release binary and installs it to `/usr/local/bin/ipsync`.
-Cargo is installed via rustup in `~/.cargo/bin`, so `sudo` must be able to find it:
+`install-system.sh` builds a release binary and installs it to `/usr/local/sbin/ipsync`.
+Cargo is installed via rustup, so a root shell may need:
 
 ```bash
-sudo env "PATH=$PATH" cargo install:system
+. "$HOME/.cargo/env"
+./install-system.sh
 ```
 
 Todo: systemd services, package builder.
