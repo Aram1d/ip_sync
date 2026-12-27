@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Update Cloudflare A records with the same compare-then-upsert flow as Route 53.
   Each `[[dns]]` entry sets exactly one of `[dns.aws]` or `[dns.cloudflare]`.
+- Add Cargo aliases `build:release` and `install:system`.
+  `sudo cargo install:system` installs `ipsync` to `/usr/local/bin`.
 
 ## [0.2.1]
 

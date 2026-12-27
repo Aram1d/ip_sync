@@ -17,4 +17,16 @@ IPSync is a tool for synchronizing your public IP address with a DNS A record on
 
 ## Installation
 
+```bash
+cargo build:release
+sudo cargo install:system
+```
+
+`install:system` builds a release binary and installs it to `/usr/local/bin/ipsync`.
+Cargo is installed via rustup in `~/.cargo/bin`, so `sudo` must be able to find it:
+
+```bash
+sudo env "PATH=$PATH" cargo install:system
+```
+
 Todo: systemd services, package builder.
