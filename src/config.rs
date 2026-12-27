@@ -64,11 +64,12 @@ pub struct Config {
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
-static WELCOME_MSG: &'static str = r#"
-========================================
-     🌐    Welcome to IpSync!    🖧    
-========================================
-"#;
+fn welcome_msg() -> String {
+    format!(
+        "\n========================================\n     🌐  Welcome to IpSync v{}!  🖧    \n========================================\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
 
 pub static DEFAULT_CONFIG: &'static str = r#"
 [general]
@@ -175,7 +176,7 @@ fn load_config() -> Config {
         }
     }
 
-    info!("{WELCOME_MSG}");
+    info!("{}", welcome_msg());
     info!(
         "Config loaded: {} DNS configuration(s), {}s polling, UniFi API key {}",
         cfg.dns.len(),

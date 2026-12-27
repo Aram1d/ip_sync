@@ -7,12 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+### Added
+
+- Print the crate version on the startup welcome line.
+- Add Cargo aliases `build:release` and `install:system`.
+  `sudo cargo install:system` installs `ipsync` to `/usr/local/bin`.
+- When no UniFi API key is set and UPnP cannot report a public IPv4, read
+  the address from `https://api.ipify.org`. Private and CGNAT addresses are
+  rejected so they are not written to DNS.
+
+### Changed
+
+- Upgrade `igd-next` to 0.18.0 so UPnP discovery accepts IPv6 `LOCATION`
+  URLs and keeps searching after an unreadable SSDP reply.
+- Update the other dependencies to their latest compatible versions,
+  including `reqwest` 0.13, `validator` 0.21, `hickory-resolver`, `clap`,
+  `tokio`, and the AWS SDK crates.
+
+## [0.3.0] - 2026-12-27
+
 ### Added
 
 - Update Cloudflare A records with the same compare-then-upsert flow as Route 53.
   Each `[[dns]]` entry sets exactly one of `[dns.aws]` or `[dns.cloudflare]`.
-- Add Cargo aliases `build:release` and `install:system`.
-  `sudo cargo install:system` installs `ipsync` to `/usr/local/bin`.
+- Optionally read the WAN address from a UniFi console at `192.168.1.1`.
+  Set `general.unifi_api_key` and pin the console certificate with
+  `general.unifi_cert_sha256`. When the key is unset, the public IP still
+  comes from UPnP.
 
 ## [0.2.1]
 

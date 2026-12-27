@@ -2,8 +2,9 @@ use hickory_resolver::proto::rr::RData;
 use hickory_resolver::Resolver;
 use igd_next::search_gateway;
 use igd_next::SearchOptions;
-use log::info;
+use log::{info, warn};
 use native_tls::TlsConnector;
+use reqwest::Client;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::error::Error;
@@ -11,11 +12,13 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-const UNIFI_ADDR: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), 443);
+const UNIFI_ADDR: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), 443);
 const UNIFI_HOST: &str = "192.168.1.1";
 const WAN_NAMES: [&str; 3] = ["wan1", "wan2", "wan3"];
 const CONSOLE_TYPE_PREFIXES: [&str; 5] = ["udm", "udr", "uxg", "ugw", "ucg"];
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+const PUBLIC_IP_URL: &str = "https://api.ipify.org";
 
 pub async fn get_domain_ip(domain: &str) -> Result<String, Box<dyn Error>> {
     let resolver = Resolver::builder_tokio()?.build()?;
@@ -41,18 +44,35 @@ pub async fn get_actual_ip(
     let api_key = api_key.trim();
     if api_key.is_empty() {
         info!("UniFi API key is not set, using UPnP");
-        return igd_external_ip();
+        return public_ipv4_without_unifi().await;
     }
 
     // A configured key is the only accepted source. UPnP stays available
     // when no key is set, and is not a fallback for a console that did not answer.
-    unifi_wan_ip(api_key, cert_sha256)
+    let ip = unifi_wan_ip(api_key, cert_sha256)
         .await
-        .map_err(|err| match err {
-            UnifiFailure::Unavailable(reason) | UnifiFailure::Rejected(reason) => {
-                reason.into()
+        .map_err(|err| -> Box<dyn Error> {
+            match err {
+                UnifiFailure::Unavailable(reason) | UnifiFailure::Rejected(reason) => reason.into(),
             }
-        })
+        })?;
+    parse_public_ipv4(&ip)
+}
+
+async fn public_ipv4_without_unifi() -> Result<String, Box<dyn Error>> {
+    match igd_external_ip() {
+        Ok(ip) => match parse_public_ipv4(&ip) {
+            Ok(ip) => Ok(ip),
+            Err(err) => {
+                warn!("UPnP lookup failed: {err}");
+                http_external_ip().await
+            }
+        },
+        Err(err) => {
+            warn!("UPnP lookup failed: {err}");
+            http_external_ip().await
+        }
+    }
 }
 
 async fn unifi_wan_ip(api_key: &str, cert_sha256: Option<&str>) -> Result<String, UnifiFailure> {
@@ -114,14 +134,65 @@ async fn unifi_wan_ip(api_key: &str, cert_sha256: Option<&str>) -> Result<String
 
 fn igd_external_ip() -> Result<String, Box<dyn Error>> {
     let gateway = search_gateway(SearchOptions::default())?;
-    let ip = gateway
-        .get_external_ip()
-        .map_err(|err| format!("{err:?}"))?;
+    let ip = gateway.get_external_ip()?;
     if !ip.is_ipv4() {
         return Err("Ipv6 is not yet supported.".into());
     }
     info!("Using UPnP address {ip}");
     Ok(ip.to_string())
+}
+
+async fn http_external_ip() -> Result<String, Box<dyn Error>> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .https_only(true)
+        .build()?;
+    let body = client
+        .get(PUBLIC_IP_URL)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    let ip = parse_public_ipv4(body.trim())?;
+    info!("Using HTTPS address {ip}");
+    Ok(ip)
+}
+
+fn parse_public_ipv4(text: &str) -> Result<String, Box<dyn Error>> {
+    let addr: Ipv4Addr = text
+        .parse()
+        .map_err(|_| format!("Public IP lookup returned an unreadable address: {text}"))?;
+    if !is_public_ipv4(addr) {
+        return Err(format!("Public IP lookup returned a non-public address: {addr}").into());
+    }
+    Ok(addr.to_string())
+}
+
+fn is_public_ipv4(addr: Ipv4Addr) -> bool {
+    if addr.is_unspecified()
+        || addr.is_loopback()
+        || addr.is_broadcast()
+        || addr.is_multicast()
+        || addr.is_link_local()
+    {
+        return false;
+    }
+    let octets = addr.octets();
+    if octets[0] == 10 {
+        return false;
+    }
+    if octets[0] == 172 && (16..=31).contains(&octets[1]) {
+        return false;
+    }
+    if octets[0] == 192 && octets[1] == 168 {
+        return false;
+    }
+    // Carrier-grade NAT, RFC 6598.
+    if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+        return false;
+    }
+    true
 }
 
 #[derive(Debug)]
@@ -212,7 +283,9 @@ fn unifi_exchange(
             UnifiFailure::Rejected(format!("UniFi API {path} presented no certificate"))
         })?;
     let der = certificate.to_der().map_err(|err| {
-        UnifiFailure::Unavailable(format!("UniFi API {path} failed to read the certificate: {err}"))
+        UnifiFailure::Unavailable(format!(
+            "UniFi API {path} failed to read the certificate: {err}"
+        ))
     })?;
     enforce_pin(&der, cert_sha256)?;
 
@@ -345,7 +418,9 @@ fn parse_http_response(raw: &[u8]) -> Result<(u16, String), UnifiFailure> {
     let split = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
-        .ok_or_else(|| UnifiFailure::Unavailable("UniFi API returned an incomplete response".into()))?;
+        .ok_or_else(|| {
+            UnifiFailure::Unavailable("UniFi API returned an incomplete response".into())
+        })?;
     let header_text = String::from_utf8_lossy(&raw[..split]);
     let status_line = header_text.lines().next().unwrap_or("");
     let status = status_line
@@ -372,7 +447,9 @@ fn parse_http_response(raw: &[u8]) -> Result<(u16, String), UnifiFailure> {
         ResponseFraming::UntilClose => {}
     }
     let body = String::from_utf8(body).map_err(|err| {
-        UnifiFailure::Unavailable(format!("UniFi API returned a body that is not UTF-8: {err}"))
+        UnifiFailure::Unavailable(format!(
+            "UniFi API returned a body that is not UTF-8: {err}"
+        ))
     })?;
     Ok((status, body))
 }
@@ -421,7 +498,9 @@ fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, UnifiFailure> {
 
 fn chunk_size(line: &str) -> Result<usize, UnifiFailure> {
     let size_text = line.split(';').next().unwrap_or("").trim();
-    if size_text.is_empty() || size_text.len() > 7 || !size_text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    if size_text.is_empty()
+        || size_text.len() > 7
+        || !size_text.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(UnifiFailure::Unavailable(
             "UniFi API returned an unreadable chunk size".into(),
@@ -568,7 +647,7 @@ fn wan_ipv4(wan: &Value) -> Option<Ipv4Addr> {
 mod tests {
     use super::{
         decode_chunked, enforce_pin, first_wan_ipv4, hex_sha256, http_message_complete,
-        parse_http_response, wan_from_stat, UnifiFailure,
+        parse_http_response, parse_public_ipv4, wan_from_stat, UnifiFailure,
     };
     use serde_json::json;
 
@@ -649,18 +728,23 @@ mod tests {
 
     #[test]
     fn redirect_is_visible_to_the_caller() {
-        let raw = b"HTTP/1.1 302 Found\r\nLocation: https://203.0.113.9/\r\nContent-Length: 0\r\n\r\n";
+        let raw =
+            b"HTTP/1.1 302 Found\r\nLocation: https://203.0.113.9/\r\nContent-Length: 0\r\n\r\n";
         let (status, _) = parse_http_response(raw).unwrap();
         assert_eq!(status, 302);
     }
 
     #[test]
     fn chunked_json_body_is_decoded() {
-        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"a\":1}\r\n0\r\n\r\n";
+        let raw =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"a\":1}\r\n0\r\n\r\n";
         let (status, body) = parse_http_response(raw).unwrap();
         assert_eq!(status, 200);
         assert_eq!(body, "{\"a\":1}");
-        assert_eq!(decode_chunked(b"5\r\nhello\r\n0\r\n\r\n").unwrap(), b"hello");
+        assert_eq!(
+            decode_chunked(b"5\r\nhello\r\n0\r\n\r\n").unwrap(),
+            b"hello"
+        );
     }
 
     #[test]
@@ -693,5 +777,30 @@ mod tests {
         let fingerprint = hex_sha256(b"console-cert");
         assert!(enforce_pin(b"console-cert", Some(fingerprint.as_str())).is_ok());
         assert!(enforce_pin(b"other-cert", Some(fingerprint.as_str())).is_err());
+    }
+
+    #[test]
+    fn public_ipv4_is_accepted() {
+        assert_eq!(parse_public_ipv4("203.0.113.5").unwrap(), "203.0.113.5");
+    }
+
+    #[test]
+    fn private_and_cgnat_addresses_are_rejected() {
+        for address in [
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "0.0.0.0",
+        ] {
+            assert!(parse_public_ipv4(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn unreadable_public_ip_text_is_rejected() {
+        assert!(parse_public_ipv4("not-an-ip").is_err());
+        assert!(parse_public_ipv4("2001:db8::1").is_err());
     }
 }
